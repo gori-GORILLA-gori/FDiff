@@ -1,0 +1,25 @@
+# Build directories
+/build/
+/out/
+
+# MSVC specific
+.vs/
+*.sln
+*.vcxproj
+*.user
+*.pdb
+*.obj
+*.iobj
+*.ipdb
+
+# Ninja specific
+.ninja_deps
+.ninja_log
+
+# External libraries (if you manage them via vcpkg or git submodule)
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+external/
