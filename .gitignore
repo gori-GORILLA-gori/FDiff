@@ -22,4 +22,5 @@
 .DS_Store
 Thumbs.db
 
-external/assets/
+external/
+assets/
