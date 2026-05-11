@@ -10,6 +10,7 @@ int main(int argc, char* argv[]) {
 
     App app;
     if (app.init(title.c_str(),1280,720) == 0){
+        app.getEngine().compareFiles("file_a.txt", "file_b.txt");
         app.run();
     }
     app.cleanup();

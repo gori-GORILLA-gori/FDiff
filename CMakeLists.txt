@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+﻿cmake_minimum_required(VERSION 3.10)
 project(FDiff)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -25,7 +25,7 @@ target_include_directories(imgui_lib PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends $
 # ここに App.cpp や DiffEngine.cpp を追加していく
 add_library(fdiff_core STATIC 
     src/App.cpp
-    # src/DiffEngine.cpp  # あとで追加
+    src/DiffEngine.cpp  # あとで追加
 )
 target_link_libraries(fdiff_core PUBLIC imgui_lib glfw)
 target_include_directories(fdiff_core PUBLIC src ${DTL_DIR})
@@ -37,3 +37,12 @@ target_link_libraries(${PROJECT_NAME} PRIVATE fdiff_core opengl32 dwmapi)
 
 # Windows GUI設定
 set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE ON)
+
+# --- 6. Assetsの自動コピー設定 ---
+add_custom_command(
+    TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
+    COMMENT "Copying assets to build directory..."
+)

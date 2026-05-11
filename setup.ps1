@@ -1,26 +1,44 @@
-# setup.ps1
-Write-Host "--- FastDiff External Libraries Setup ---" -ForegroundColor Cyan
+﻿Write-Host "--- FastDiff External Libraries Setup ---" -ForegroundColor Cyan
 
-# 1. Externalディレクトリの作成
+# --- 1. プロジェクト直下の assets フォルダの処理 ---
+# Push-Location する前に実行することで FDiff/assets に作成される
+if (!(Test-Path "assets")) {
+    New-Item -ItemType Directory -Path "assets"
+    Write-Host "Created: assets/" -ForegroundColor Gray
+}
+
+$fontPath = "assets/NotoSansJP-Regular.otf"
+if (!(Test-Path $fontPath)) {
+    Write-Host "Downloading Japanese Font..." -ForegroundColor Yellow
+    $url = "https://github.com/googlefonts/noto-cjk/raw/main/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf"
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $fontPath -ErrorAction Stop
+        Write-Host "Successfully downloaded to $fontPath" -ForegroundColor Green
+    } catch {
+        Write-Host "Failed to download font." -ForegroundColor Red
+    }
+}
+
+# --- 2. external フォルダの処理 ---
 if (!(Test-Path "external")) {
     New-Item -ItemType Directory -Path "external"
 }
 
 Push-Location "external"
 
-# 2. Dear ImGui (Gitから取得)
+# Dear ImGui
 if (!(Test-Path "imgui")) {
     Write-Host "Downloading Dear ImGui..." -ForegroundColor Yellow
     git clone --depth 1 -b docking https://github.com/ocornut/imgui.git
 }
 
-# 3. dtl (Diff Template Library - ヘッダのみ)
+# dtl
 if (!(Test-Path "dtl")) {
     Write-Host "Downloading dtl..." -ForegroundColor Yellow
     git clone --depth 1 https://github.com/cubicdaiya/dtl.git
 }
 
-# 4. GLFW (ビルド済みバイナリを落とすか、ソースを落とすか)
+# GLFW
 if (!(Test-Path "glfw")) {
     Write-Host "Downloading GLFW..." -ForegroundColor Yellow
     git clone --depth 1 https://github.com/glfw/glfw.git
