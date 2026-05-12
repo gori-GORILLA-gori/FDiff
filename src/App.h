@@ -20,4 +20,6 @@ private:
     DiffEngine engine;
     float scrollY = 0.0f;
     float scrollX = 0.0f;
+    float globalMaxY;
+    float globalMaxX;
 };
