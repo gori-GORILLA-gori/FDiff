@@ -69,6 +69,33 @@ void App::run() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        // 1. メインメニューバー
+        if (ImGui::BeginMainMenuBar()) {
+            if (ImGui::BeginMenu("File")) {
+                if (ImGui::MenuItem("Reload", "Ctrl+R")) { /* engine.reload(); */ }
+                if (ImGui::MenuItem("Open Left File...")) { /* ファイルダイアログ開く */ }
+                if (ImGui::MenuItem("Open Right File...")) { /* ファイルダイアログ開く */ }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Open in External Editor")) { /* system("code file.txt"); */ }
+                ImGui::EndMenu();
+            }
+
+            // 右寄せで数値を表示するための計算
+            // engineから統計を取得する想定 (なければループでカウント)
+            int addCount = 0, delCount = 0;
+            for (auto& l : engine.getRightLines()) if (l.type == LineType::Add) addCount++;
+            for (auto& l : engine.getLeftLines()) if (l.type == LineType::Delete) delCount++;
+
+            float statsWidth = ImGui::CalcTextSize("Add: 000  Del: 000").x + 20.0f;
+            ImGui::SetCursorPosX(ImGui::GetWindowWidth() - statsWidth);
+
+            ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Add: %d", addCount);
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Del: %d", delCount);
+
+            ImGui::EndMainMenuBar();
+        }
+
         ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
 
         // レイアウト定数
