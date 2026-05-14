@@ -4,7 +4,9 @@
 #include <iostream>
 #include <algorithm>
 #include <vector>
+#include <sstream>
 
+// レーベンシュタイン距離の計算（変更なし）
 int DiffEngine::levenshtein_distance(const std::string& s1, const std::string& s2) {
     size_t len1 = s1.size(), len2 = s2.size();
     std::vector<std::vector<int>> dp(len1 + 1, std::vector<int>(len2 + 1));
@@ -15,16 +17,20 @@ int DiffEngine::levenshtein_distance(const std::string& s1, const std::string& s
     for (int i = 1; i <= len1; i++) {
         for (int j = 1; j <= len2; j++) {
             int cost = (s1[i - 1] == s2[j - 1]) ? 0 : 1;
-            dp[i][j] = std::min({ dp[i - 1][j] + 1,      // 削除
-                                 dp[i][j - 1] + 1,      // 挿入
-                                 dp[i - 1][j - 1] + cost }); // 置換
+            dp[i][j] = std::min({ dp[i - 1][j] + 1,
+                                 dp[i][j - 1] + 1,
+                                 dp[i - 1][j - 1] + cost });
         }
     }
     return dp[len1][len2];
 }
 
+// 引数を fs::path に変更し、統計処理を追加
+bool DiffEngine::compareFiles(const fs::path& pathA, const fs::path& pathB) {
+    // 1. パスの保存
+    leftPath = pathA;
+    rightPath = pathB;
 
-bool DiffEngine::compareFiles(const std::string& pathA, const std::string& pathB) {
     auto linesA = loadFile(pathA);
     auto linesB = loadFile(pathB);
     dtl::Diff<std::string> diff(linesA, linesB);
@@ -51,7 +57,6 @@ bool DiffEngine::compareFiles(const std::string& pathA, const std::string& pathB
             i++;
         }
 
-        // 2. 溜まった差分ブロックを「整列」させながら書き出し
         if (!delBuffer.empty() || !addBuffer.empty()) {
             size_t d = 0;
             size_t a = 0;
@@ -64,28 +69,21 @@ bool DiffEngine::compareFiles(const std::string& pathA, const std::string& pathB
 
             while (d < delBuffer.size() || a < addBuffer.size()) {
                 if (d < delBuffer.size() && a < addBuffer.size()) {
-                    // 全パターンのスコアを算出
                     float s_curr = get_sim(delBuffer[d], addBuffer[a]);
                     float s_skip_a = (a + 1 < addBuffer.size()) ? get_sim(delBuffer[d], addBuffer[a + 1]) : -1.0f;
                     float s_skip_d = (d + 1 < delBuffer.size()) ? get_sim(delBuffer[d + 1], addBuffer[a]) : -1.0f;
                     float s_next = (d + 1 < delBuffer.size() && a + 1 < addBuffer.size())
                         ? get_sim(delBuffer[d + 1], addBuffer[a + 1]) : -1.0f;
 
-                    // 【判定1】右挿入が最も有力な場合 (d, a+1 が最強)
                     if (s_skip_a > s_curr && s_skip_a > s_next && s_skip_a > s_skip_d) {
-                        // 自分(d)は次(a+1)と結ばれたがっている。今の a は「邪魔者」なので単独挿入。
                         leftLines.push_back({ "", LineType::Empty, 0 });
                         rightLines.push_back({ addBuffer[a++], LineType::Add, rightCounter++ });
                     }
-                    // 【判定2】左削除が最も有力な場合 (d+1, a が最強)
                     else if (s_skip_d > s_curr && s_skip_d > s_next) {
-                        // 相棒(a)は次(d+1)と結ばれたがっている。今の d は単独削除。
                         leftLines.push_back({ delBuffer[d++], LineType::Delete, leftCounter++ });
                         rightLines.push_back({ "", LineType::Empty, 0 });
                     }
-                    // 【判定3】今のペア(d, a)が最強、または「次のペア(d+1, a+1)」を見据えて今を結ぶべき場合
                     else {
-                        // Change か AddDelete かを確認して出力
                         if (s_curr > 0.4f) {
                             leftLines.push_back({ delBuffer[d++], LineType::Change, leftCounter++ });
                             rightLines.push_back({ addBuffer[a++], LineType::Change, rightCounter++ });
@@ -113,35 +111,81 @@ bool DiffEngine::compareFiles(const std::string& pathA, const std::string& pathB
             i++;
         }
     }
+
+    // --- 統計の集計 ---
+    addCount = 0;
+    delCount = 0;
+    auto ses_raw = diff.getSes().getSequence();
+    for (const auto& item : ses_raw) {
+        if (item.second.type == dtl::SES_ADD) addCount++;
+        else if (item.second.type == dtl::SES_DELETE) delCount++;
+    }
+
     return true;
 }
+#include <codecvt> // Windows/旧標準での変換に必要
+#include <locale>
 
-std::vector<std::string> DiffEngine::loadFile(const std::string& path) {
-	std::vector<std::string> lines;
-	std::ifstream ifs(path);
-	if (!ifs) return lines;
+std::vector<std::string> DiffEngine::loadFile(const fs::path& path) {
+    std::vector<std::string> lines;
+    std::ifstream ifs(path, std::ios::binary); // バイナリモードで開く
+    if (!ifs) return lines;
 
-    // 先頭3バイトを覗き見
-    unsigned char bom[3] = { 0 };
-    ifs.read(reinterpret_cast<char*>(bom), 3);
+    // ファイルサイズ取得
+    auto size = fs::file_size(path);
+    std::vector<unsigned char> buffer(size);
+    ifs.read(reinterpret_cast<char*>(buffer.data()), size);
 
-    // UTF-8 BOM (EF BB BF) かチェック
-    if (bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF) {
-        // BOMあり：そのまま（すでに3バイト進んでいる）
+    if (size < 2) { // 短すぎるファイル
+        return lines;
     }
+
+    // --- UTF-16 LE (FF FE) の判定 ---
+    if (buffer[0] == 0xFF && buffer[1] == 0xFE) {
+        // UTF-16LE から UTF-8 への変換
+        // 本来 wstring_convert は非推奨になりつつありますが、現状最も手軽です
+        std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>, wchar_t> convert;
+        const char16_t* p16 = reinterpret_cast<const char16_t*>(buffer.data() + 2); // BOM飛ばし
+        size_t len16 = (size - 2) / 2;
+
+        std::wstring wstr(reinterpret_cast<const wchar_t*>(p16), len16);
+        std::string utf8str = convert.to_bytes(wstr);
+
+        // 文字列を改行で分割して vector に入れる
+        std::stringstream ss(utf8str);
+        std::string tmp;
+        while (std::getline(ss, tmp)) {
+            // Windows特有の \r を除去
+            if (!tmp.empty() && tmp.back() == '\r') tmp.pop_back();
+            lines.push_back(tmp);
+        }
+    }
+    // --- UTF-8 BOM (EF BB BF) ---
+    else if (size >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF) {
+        std::string utf8str(reinterpret_cast<char*>(buffer.data() + 3), size - 3);
+        std::stringstream ss(utf8str);
+        std::string tmp;
+        while (std::getline(ss, tmp)) {
+            if (!tmp.empty() && tmp.back() == '\r') tmp.pop_back();
+            lines.push_back(tmp);
+        }
+    }
+    // --- それ以外（UTF-8 BOMなし or Shift-JISなど） ---
     else {
-        // BOMなし：ファイルの先頭（0）に戻る
-        ifs.clear(); // readで終端に達した可能性に備えてクリア
-        ifs.seekg(0, std::ios::beg);
+        std::string rawstr(reinterpret_cast<char*>(buffer.data()), size);
+        std::stringstream ss(rawstr);
+        std::string tmp;
+        while (std::getline(ss, tmp)) {
+            if (!tmp.empty() && tmp.back() == '\r') tmp.pop_back();
+            lines.push_back(tmp);
+        }
     }
 
-	std::string line;
-	while (std::getline(ifs, line)) {
-		lines.push_back(line);
-	}
-	return lines;
+    return lines;
 }
 void DiffEngine::clear() {
-	leftLines.clear();
-	rightLines.clear();
+    leftLines.clear();
+    rightLines.clear();
+    addCount = 0;
+    delCount = 0;
 }

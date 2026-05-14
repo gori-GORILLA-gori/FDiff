@@ -4,6 +4,28 @@
 #include <string>
 #include <filesystem>
 #include <algorithm>
+#include "PathUtil.h"
+
+#include "imgui_internal.h" // DockBuilderに必要
+
+#include <cstdlib>
+
+void openInExternalApp(const fs::path& path) {
+    if (path.empty() || !fs::exists(path)) return;
+
+    std::string p = path.string();
+#ifdef _WIN32
+    // Windows: startコマンド。パスにスペースがあってもいいようにダブルクォートで囲む
+    std::string cmd = "start \"\" \"" + p + "\"";
+#elif __APPLE__
+    // macOS: openコマンド
+    std::string cmd = "open \"" + p + "\"";
+#else
+    // Linux: xdg-open
+    std::string cmd = "xdg-open \"" + p + "\"";
+#endif
+    std::system(cmd.c_str());
+}
 
 void App::glfw_error_callback(int error, const char* description) {
     fprintf(stderr, "Glfw Error %d: %s\n", error, description);
@@ -37,12 +59,14 @@ int App::init(const char* WindowName,int WindowWidth,int WindowHeight){
     
     // 日本語フォントの読み込み
     // assets/NotoSansJP-Regular.otf はビルドディレクトリにコピーされている前提
-    if (std::filesystem::exists("assets/NotoSansJP-Regular.otf")) {
-        io->Fonts->AddFontFromFileTTF("assets/NotoSansJP-Regular.otf", 18.0f, NULL, io->Fonts->GetGlyphRangesJapanese());
+    std::string fontPath = PathUtil::FromAsset("assets/NotoSansJP-Regular.otf");
+
+    if (PathUtil::Exists(fontPath)) {
+        io->Fonts->AddFontFromFileTTF(fontPath.c_str(), 18.0f, NULL, io->Fonts->GetGlyphRangesJapanese());
     }
     else {
-        // フォントがない場合のフォールバック（デフォルト）
-        io->Fonts->AddFontDefault();
+        // どこを探してダメだったのか表示できるのでデバッグが捗る
+        printf("Font Missing: %s\n", fontPath.c_str());
     }
 
     // --- ドッキング有効化 ---
@@ -61,7 +85,7 @@ int App::init(const char* WindowName,int WindowWidth,int WindowHeight){
 }
 
 void App::run() {
-
+    ImVec2 lastDisplaySize = ImVec2(0, 0);
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
@@ -73,30 +97,63 @@ void App::run() {
         if (ImGui::BeginMainMenuBar()) {
             if (ImGui::BeginMenu("File")) {
                 if (ImGui::MenuItem("Reload", "Ctrl+R")) { /* engine.reload(); */ }
-                if (ImGui::MenuItem("Open Left File...")) { /* ファイルダイアログ開く */ }
-                if (ImGui::MenuItem("Open Right File...")) { /* ファイルダイアログ開く */ }
+
                 ImGui::Separator();
-                if (ImGui::MenuItem("Open in External Editor")) { /* system("code file.txt"); */ }
+
+                // 外部アプリで開く
+                if (ImGui::BeginMenu("Open in External App")) {
+                    if (ImGui::MenuItem(("Left: " + engine.getLeftFileName()).c_str())) {
+                        openInExternalApp(engine.getLeftPath());
+                    }
+                    if (ImGui::MenuItem(("Right: " + engine.getRightFileName()).c_str())) {
+                        openInExternalApp(engine.getRightPath());
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Open Both")) {
+                        openInExternalApp(engine.getLeftPath());
+                        openInExternalApp(engine.getRightPath());
+                    }
+                    ImGui::EndMenu();
+                }
+
+                ImGui::Separator();
+                if (ImGui::MenuItem("Exit", "Alt+F4")) { glfwSetWindowShouldClose(window, true); }
                 ImGui::EndMenu();
             }
 
-            // 右寄せで数値を表示するための計算
-            // engineから統計を取得する想定 (なければループでカウント)
-            int addCount = 0, delCount = 0;
-            for (auto& l : engine.getRightLines()) if (l.type == LineType::Add) addCount++;
-            for (auto& l : engine.getLeftLines()) if (l.type == LineType::Delete) delCount++;
-
+            // --- 統計表示（既存通り） ---
             float statsWidth = ImGui::CalcTextSize("Add: 000  Del: 000").x + 20.0f;
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() - statsWidth);
-
-            ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Add: %d", addCount);
+            ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "Add: %d", engine.getAddCount());
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Del: %d", delCount);
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Del: %d", engine.getDelCount());
 
             ImGui::EndMainMenuBar();
         }
 
-        ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+        // 2. DockSpace
+        ImGuiID dockspace_id = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+
+        // 3. ウィンドウサイズ変更を検知して再ドッキング
+        ImVec2 currentDisplaySize = io->DisplaySize;
+        if (currentDisplaySize.x != lastDisplaySize.x || currentDisplaySize.y != lastDisplaySize.y) {
+
+            // レイアウトを強制再構築
+            ImGui::DockBuilderRemoveNode(dockspace_id);
+            ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+            ImGui::DockBuilderSetNodeSize(dockspace_id, currentDisplaySize);
+
+            ImGuiID dock_id_left, dock_id_right;
+            // ここで 0.5f を指定して半分に割る
+            dock_id_left = ImGui::DockBuilderSplitNode(dockspace_id, ImGuiDir_Left, 0.5f, nullptr, &dock_id_right);
+
+            // IDを固定したウィンドウ名を指定
+            ImGui::DockBuilderDockWindow("###Diff_Left", dock_id_left);
+            ImGui::DockBuilderDockWindow("###Diff_Right", dock_id_right);
+
+            ImGui::DockBuilderFinish(dockspace_id);
+            lastDisplaySize = currentDisplaySize;
+        }
 
         // レイアウト定数
         const float lineNoWidth = 45.0f;
@@ -261,8 +318,12 @@ void App::run() {
             ImGui::End();
             };
 
-        renderDiffWindow("Original", engine.getLeftLines(), true);
-        renderDiffWindow("Modified", engine.getRightLines(), false);
+        // 名前を "ファイル名 ### 固定ID" にすることで、IDを維持しつつ表示をファイル名に変える
+        std::string titleL = engine.getLeftFileName() + "###Diff_Left";
+        std::string titleR = engine.getRightFileName() + "###Diff_Right";
+
+        renderDiffWindow(titleL.c_str(), engine.getLeftLines(), true);
+        renderDiffWindow(titleR.c_str(), engine.getRightLines(), false);
 
         globalMaxY = currentFrameMaxY;
         globalMaxX = currentFrameMaxX;
